@@ -92,6 +92,14 @@ For Scenario 1, there are no attack rows. The combined ratios reflect the mixtur
 - `device_ids_json`
 - `traffic_activities_json`
 
+## In-Scope Custom Scenarios
+
+`training_scope.json` records all 52 CSV columns, pandas data types, valid destination ports, and 1st/99th percentile numeric envelopes. Custom scenarios are clipped to these envelopes and may include a `1e-12` floating-point boundary tolerance.
+
+```powershell
+python -m src.cli generate-custom-scenario --normal-mix "1,1,1,1,1,1" --attack-mix "periodic_beacon:0.25;port_scan:0.05;volumetric_flood:0.05;data_exfiltration:0.60;brute_force:0.05" --attack-ratio 0.25 --rows 30000 --intensity 1.0 --iat-jitter 1.0 --seed 12345 --output data_release/scenario_4_stealth_exfil.csv
+```
+
 ## Reproducibility
 
 The full scenario CSVs are the finalized vectorized 30,000-row datasets. The combined split uses:
@@ -103,4 +111,46 @@ train_test_split(
     random_state=42,
     stratify=combined["scenario_id"].astype(str) + "|" + combined["label"].astype(str),
 )
+```
+
+## Generalizable Training Dataset
+
+`generalizable_train.csv` contains 100,000 rows:
+
+- 70,000 Normal rows across idle IoT, HTTPS browsing, video/WebRTC, cloud backup, gaming/VoIP, and router chatter profiles.
+- 30,000 Attack rows across periodic beaconing, port scan/reconnaissance, volumetric flood, data exfiltration, and brute-force primitives.
+
+The file is strictly a training dataset. It is not used as a test holdout.
+
+Isolation Forest and the MLP Autoencoder are trained only on the 70,000 rows where `label == "benign"`. The trained artifacts are stored under `artifacts/generalizable/`.
+
+### Custom Scenario Builder
+
+```python
+from src.simulation.generalizable_dataset import generate_custom_scenario
+
+custom = generate_custom_scenario(
+    attack_type="periodic_beacon",
+    row_count=10000,
+    intensity=1.5,
+    duration=None,
+    packet_size=80,
+    iat_jitter=0.5,
+    seed=12345,
+    output="data_release/custom_scenario.csv",
+)
+```
+
+Supported `attack_type` values:
+
+- `periodic_beacon`
+- `port_scan`
+- `volumetric_flood`
+- `data_exfiltration`
+- `brute_force`
+
+CLI equivalent:
+
+```powershell
+python -m src.cli generate-custom-scenario --attack-type port_scan --rows 10000 --intensity 1.5 --packet-size 50 --iat-jitter 1.0 --seed 12345 --output data_release/custom_scenario.csv
 ```

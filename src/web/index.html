@@ -78,6 +78,75 @@
               <small id="activeDescription">Ready for a new run</small>
             </article>
           </div>
+
+          <article class="panel soc-composer" id="socComposer">
+            <div class="panel-title panel-title-compact">
+              <div class="job-status-icon">✦</div>
+              <div>
+                <h3>1-Click Custom Scenario</h3>
+                <p>Generate a bounded, in-scope SOC benchmark.</p>
+              </div>
+              <span id="socScopeBadge" class="count-pill" hidden>In-Scope Verified (0 violations)</span>
+            </div>
+
+            <div class="soc-composer-grid">
+              <label class="field">
+                <span class="field-label">Quick preset</span>
+                <select id="socPreset">
+                  <option value="all">All 7 Threats Showcase</option>
+                  <option value="stealth">Stealth IoT &amp; C2 Only</option>
+                  <option value="recon">Heavy Recon &amp; Volumetric Flood</option>
+                  <option value="covert">Covert Payload &amp; UDP Anomalies</option>
+                  <option value="benign">Pure Benign Stress Test</option>
+                  <option value="custom">Custom Selection</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Scenario name</span>
+                <input id="socScenarioName" type="text" value="custom_soc_scenario">
+              </label>
+
+              <label class="field">
+                <span class="field-label">Row count <strong id="socRowsValue">15000</strong></span>
+                <input id="socRows" type="range" min="1000" max="50000" step="1000" value="15000">
+              </label>
+
+              <label class="field">
+                <span class="field-label">Attack percentage <strong id="socAttackValue">30%</strong></span>
+                <input id="socAttackRatio" type="range" min="0" max="80" step="5" value="30">
+              </label>
+            </div>
+
+            <div class="choice-heading">
+              <div><h4>SOC attack families</h4><p>Locked 7-category contract.</p></div>
+              <div>
+                <button type="button" id="socSelectAll" class="button button-secondary button-small">Select All</button>
+                <button type="button" id="socClearAll" class="button button-secondary button-small">Clear</button>
+              </div>
+            </div>
+            <div id="socAttackPills" class="choice-grid attack-choices">
+              <label class="choice"><input type="checkbox" value="port_scan"><span>Port Scan</span></label>
+              <label class="choice"><input type="checkbox" value="dos_burst"><span>DoS Burst</span></label>
+              <label class="choice"><input type="checkbox" value="connection_spike"><span>Connection Spike</span></label>
+              <label class="choice"><input type="checkbox" value="failed_auth"><span>Failed Auth</span></label>
+              <label class="choice"><input type="checkbox" value="abnormal_packet_size"><span>Abnormal Packet Size</span></label>
+              <label class="choice"><input type="checkbox" value="udp_anomaly"><span>UDP Anomaly</span></label>
+              <label class="choice"><input type="checkbox" value="iot_botnet_c2"><span>IoT Botnet C2</span></label>
+            </div>
+
+            <div id="socChartBars" class="soc-chart-bars" aria-label="Home network threat distribution"></div>
+
+            <label class="field field-wide">
+              <span class="field-label">Home-network dataset path</span>
+              <input id="socDatasetPath" type="text" value="data_release/scenario_all_threats.csv">
+            </label>
+
+            <div class="form-actions">
+              <p id="socStatus"><span class="lock-icon">⌑</span> Scope guard will verify 52 columns before run.</p>
+              <button id="socGenerateRun" class="button button-primary" type="button"><span>▶</span> Generate &amp; Run</button>
+            </div>
+          </article>
         </section>
 
         <section id="configure" class="page-section configure-section">

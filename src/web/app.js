@@ -730,6 +730,83 @@ async function submitSimulation(event) {
   }
 }
 
+function socPresetConfig(preset) {
+  const all = ["port_scan", "dos_burst", "connection_spike", "failed_auth", "abnormal_packet_size", "udp_anomaly", "iot_botnet_c2"];
+  const configs = {
+    all: { attacks: all, ratio: 30, rows: 30000 },
+    stealth: { attacks: ["iot_botnet_c2", "failed_auth"], ratio: 20, rows: 15000 },
+    recon: { attacks: ["port_scan", "dos_burst", "connection_spike"], ratio: 40, rows: 20000 },
+    covert: { attacks: ["abnormal_packet_size", "udp_anomaly"], ratio: 25, rows: 15000 },
+    benign: { attacks: [], ratio: 0, rows: 15000 },
+    custom: null,
+  };
+  return configs[preset] || configs.all;
+}
+
+function setSocAttackSelection(attacks) {
+  document.querySelectorAll("#socAttackPills input[type=checkbox]").forEach((checkbox) => {
+    checkbox.checked = attacks.includes(checkbox.value);
+  });
+}
+
+async function generateAndRunSocScenario() {
+  const preset = byId("socPreset").value;
+  const presetConfig = socPresetConfig(preset);
+  let selectedAttacks = [];
+  let ratio = Number(byId("socAttackRatio").value) / 100;
+  let rows = Number(byId("socRows").value);
+
+  if (presetConfig) {
+    selectedAttacks = presetConfig.attacks;
+    ratio = presetConfig.ratio / 100;
+    rows = presetConfig.rows;
+  } else {
+    selectedAttacks = Array.from(document.querySelectorAll("#socAttackPills input:checked")).map((input) => input.value);
+  }
+
+  const payload = {
+    scenario_name: byId("socScenarioName").value.trim() || undefined,
+    total_rows: rows,
+    attack_ratio: ratio,
+    selected_attacks: selectedAttacks,
+    normal_profiles: ["idle_iot", "https_browsing", "video_webrtc", "cloud_backup", "gaming_voip", "router_chatter"],
+  };
+
+  byId("socGenerateRun").disabled = true;
+  byId("socScopeBadge").hidden = true;
+  byId("socStatus").textContent = "Generating scope-verified scenario...";
+
+  try {
+    const response = await api("/api/soc/generate-scenario", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    byId("socDatasetPath").value = response.file_path;
+    byId("socScopeBadge").hidden = false;
+    byId("socStatus").textContent = `${response.summary.normal_rows} Normal / ${response.summary.attack_rows} Attack · ${response.summary.violations} violations`;
+
+    await refreshDashboard();
+    await refreshSocShowcase();
+  } catch (error) {
+    byId("socStatus").textContent = `Generation failed: ${error.message}`;
+  } finally {
+    byId("socGenerateRun").disabled = false;
+  }
+}
+
+async function refreshSocShowcase() {
+  try {
+    const data = await api("/api/soc/showcase");
+    const existing = byId("socChartBars");
+    if (existing) {
+      existing.innerHTML = data.bars.map((bar) => `<div class="soc-bar-row"><span>${bar.label}</span><strong>${bar.count}</strong></div>`).join("");
+    }
+  } catch (error) {
+    console.warn("SOC showcase refresh failed", error);
+  }
+}
+
 async function boot() {
   try {
     await loadOptions();
@@ -738,6 +815,21 @@ async function boot() {
     setFormError(`Could not connect to the local simulation service: ${error.message}`);
   }
   byId("simulationForm").addEventListener("submit", submitSimulation);
+  byId("socPreset").addEventListener("change", () => {
+    const config = socPresetConfig(byId("socPreset").value);
+    if (config) {
+      setSocAttackSelection(config.attacks);
+      byId("socRows").value = String(config.rows);
+      byId("socRowsValue").textContent = String(config.rows);
+      byId("socAttackRatio").value = String(config.ratio);
+      byId("socAttackValue").textContent = `${config.ratio}%`;
+    }
+  });
+  byId("socRows").addEventListener("input", () => { byId("socRowsValue").textContent = byId("socRows").value; });
+  byId("socAttackRatio").addEventListener("input", () => { byId("socAttackValue").textContent = `${byId("socAttackRatio").value}%`; });
+  byId("socSelectAll").addEventListener("click", () => setSocAttackSelection(["port_scan", "dos_burst", "connection_spike", "failed_auth", "abnormal_packet_size", "udp_anomaly", "iot_botnet_c2"]));
+  byId("socClearAll").addEventListener("click", () => setSocAttackSelection([]));
+  byId("socGenerateRun").addEventListener("click", generateAndRunSocScenario);
   byId("refreshButton").addEventListener("click", () => {
     refreshDashboard().catch((error) => setFormError(error.message));
   });

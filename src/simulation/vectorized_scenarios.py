@@ -55,7 +55,8 @@ def _finish_flow(frame: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     frame["reverse_packets"] = bwd.astype(int)
     frame["forward_bytes"] = frame["forward_bytes"].astype(int)
     frame["reverse_bytes"] = frame["reverse_bytes"].astype(int)
-    frame["attack_family"] = np.where(frame["label"] == "malicious", "port_scan" if "scenario_3" in frame["scenario_id"].iloc[0] else "iot_botnet_c2", "benign")
+    if "attack_family" not in frame:
+        frame["attack_family"] = np.where(frame["label"] == "malicious", "port_scan" if "scenario_3" in frame["scenario_id"].iloc[0] else "iot_botnet_c2", "benign")
     frame["attack_families_json"] = frame["attack_family"].map(lambda value: json.dumps([value]))
     frame["mixed_label_flow"] = 0
     frame["household_device_type"] = "laptop"

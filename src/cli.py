@@ -26,6 +26,18 @@ from src.adaptive.reassessment import reassess
 from src.features.schemas import MODEL_COLUMNS
 from src.simulation.engine import PortableSimulationEngine
 from src.simulation.vectorized_scenarios import generate_vectorized_scenarios
+from src.simulation.generalizable_dataset import (
+    ATTACK_TYPES,
+    NORMAL_PROFILES,
+    evaluate_composite_scenario,
+    generate_all_threats_showcase,
+    generate_composite_scenario,
+    generate_custom_scenario,
+    generate_generalizable_training,
+    generate_leak_free_splits,
+    save_training_scope,
+)
+from src.models.train_generalizable import train_generalizable_models
 from src.phase2 import run_phase2_development
 from src.phase2_topology_profile import run_topology_profile_pilot
 from src.studio import serve_studio
@@ -354,6 +366,21 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--run-id", required=True)
 
     sub.add_parser("build-dataset")
+    generalizable = sub.add_parser("generate-generalizable")
+    generalizable.add_argument("--seed", type=int, default=12345)
+    generalizable.add_argument("--output", default="data_release/generalizable_train.csv")
+    sub.add_parser("train-generalizable")
+    sub.add_parser("generate-leak-free-splits")
+    sub.add_parser("generate-all-threats")
+    custom = sub.add_parser("generate-custom-scenario")
+    custom.add_argument("--normal-mix", default="1,1,1,1,1,1", help="Comma weights or name:value pairs for the 6 normal profiles")
+    custom.add_argument("--attack-mix", default="1,1,1,1,1", help="Comma weights or name:value pairs for the 5 attack primitives")
+    custom.add_argument("--attack-ratio", type=float, default=0.20)
+    custom.add_argument("--rows", type=int, default=30000)
+    custom.add_argument("--intensity", type=float, default=1.0)
+    custom.add_argument("--iat-jitter", type=float, default=1.0)
+    custom.add_argument("--seed", type=int, default=12345)
+    custom.add_argument("--output", default="data_release/scenario_4_stealth_exfil.csv")
     vectorized = sub.add_parser("generate-scenarios")
     vectorized.add_argument("--rows", type=int, default=30000)
     vectorized.add_argument("--seed", type=int, default=12345)
@@ -405,6 +432,56 @@ def main() -> int:
         return cmd_build_dataset(args)
     if args.command == "generate-scenarios":
         report = generate_vectorized_scenarios(args.rows, args.seed, args.output)
+        print(json.dumps(report, indent=2))
+        return 0
+    if args.command == "generate-generalizable":
+        report = generate_generalizable_training(seed=args.seed, output=args.output)
+        scope = save_training_scope(args.output, "data_release/training_scope.json")
+        report["scope_path"] = "data_release/training_scope.json"
+        report["scope_columns"] = len(scope["columns"])
+        print(json.dumps(report, indent=2))
+        return 0
+    if args.command == "generate-leak-free-splits":
+        report = generate_leak_free_splits()
+        print(json.dumps(report, indent=2))
+        return 0
+    if args.command == "generate-custom-scenario":
+        def parse_mix(raw: str, names: tuple[str, ...]) -> dict[str, float]:
+            if ":" in raw:
+                result = {name: 0.0 for name in names}
+                for item in raw.split(";"):
+                    name, weight = item.split(":", 1)
+                    if name not in result:
+                        raise ValueError(f"Unknown mix name: {name}")
+                    result[name] = float(weight)
+                return result
+            weights = [float(value) for value in raw.split(",")]
+            if len(weights) != len(names):
+                raise ValueError(f"Mix must contain {len(names)} comma-separated weights")
+            return dict(zip(names, weights))
+
+        report = generate_composite_scenario(
+            normal_mix=parse_mix(args.normal_mix, NORMAL_PROFILES),
+            attack_mix=parse_mix(args.attack_mix, ATTACK_TYPES),
+            attack_ratio=args.attack_ratio,
+            row_count=args.rows,
+            intensity=args.intensity,
+            iat_jitter=args.iat_jitter,
+            seed=args.seed,
+            output=args.output,
+            scope_path="data_release/training_scope.json",
+        )
+        evaluation = evaluate_composite_scenario(args.output)
+        print("In-Scope Verification: " + report["scope_status"])
+        print(json.dumps({"generation": report}, indent=2))
+        print(json.dumps({"adaptive_evaluation": evaluation}, indent=2))
+        return 0
+    if args.command == "generate-all-threats":
+        report = generate_all_threats_showcase(seed=12345)
+        print(json.dumps(report, indent=2))
+        return 0
+    if args.command == "train-generalizable":
+        report = train_generalizable_models()
         print(json.dumps(report, indent=2))
         return 0
     if args.command == "validate-dataset":

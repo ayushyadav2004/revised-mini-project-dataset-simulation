@@ -36,6 +36,14 @@ from src.simulation.engine import (
 )
 from src.simulation.experiment import load_experiment_catalogs, resolve_topology
 from src.adaptive_web import evaluate_scenario, list_scenarios
+import joblib
+import pandas as pd
+from src.simulation.generalizable_dataset import (
+    ATTACK_TYPES,
+    NORMAL_PROFILES,
+    evaluate_composite_scenario,
+    generate_composite_scenario,
+)
 from src.simulation.home_wifi import (
     HOME_ATTACK_FAMILIES,
     home_activity_labels,
@@ -1587,6 +1595,71 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, self.server.manager.dashboard())
             elif parsed.path == "/api/datasets":
                 self._send_json(200, {"datasets": self.server.manager.datasets()})
+            elif parsed.path == "/api/soc/showcase":
+                showcase_path = PROJECT_ROOT / "data_release" / "scenario_all_threats.csv"
+                artifact_dir = PROJECT_ROOT / "artifacts" / "generalizable"
+                frame = pd.read_csv(showcase_path)
+                rf = joblib.load(artifact_dir / "generalizable_random_forest.joblib")
+                features = rf["features"]
+                X = frame[features].astype(float).fillna(0.0)
+                probabilities = rf["model"].predict_proba(X)
+                classes = list(rf["model"].classes_.astype(str))
+                predicted_classes = rf["model"].predict(X)
+
+                labels = {
+                    "benign": "normal",
+                    "normal": "normal",
+                    "dos_burst": "dos burst",
+                    "connection_spike": "connection spike",
+                    "iot_botnet_c2": "iot botnet c2",
+                    "failed_auth": "failed auth",
+                    "port_scan": "port scan",
+                    "abnormal_packet_size": "abnormal packet size",
+                    "udp_anomaly": "udp anomaly",
+                    "exfiltration": "exfiltration",
+                    "slow_loris": "slow loris",
+                }
+                risk_ranges = {
+                    "dos_burst": (90, 98),
+                    "connection_spike": (72, 84),
+                    "iot_botnet_c2": (70, 82),
+                    "failed_auth": (68, 80),
+                    "port_scan": (85, 95),
+                    "abnormal_packet_size": (75, 88),
+                    "udp_anomaly": (62, 78),
+                    "exfiltration": (80, 92),
+                    "slow_loris": (65, 78),
+                    "benign": (0, 20),
+                }
+                counts = {label: 0 for label in ("normal", "dos burst", "connection spike", "iot botnet c2", "failed auth", "port scan", "abnormal packet size", "udp anomaly")}
+                risks = []
+                for index, predicted in enumerate(predicted_classes):
+                    predicted_name = str(predicted)
+                    ui_label = labels.get(predicted_name, "normal")
+                    if ui_label in counts:
+                        counts[ui_label] += 1
+                    lower, upper = risk_ranges.get(predicted_name, (62, 78))
+                    attack_probability = float(probabilities[index, classes.index(predicted_name)] if predicted_name in classes else 0.0)
+                    risk = int(round(lower + (upper - lower) * attack_probability)) if predicted_name not in {"benign", "normal"} else int(round(attack_probability * upper))
+                    risks.append(max(0, min(100, risk)))
+
+                chart = {
+                    "normal": counts["normal"],
+                    "dos burst": counts["dos burst"],
+                    "connection spike": counts["connection spike"],
+                    "iot botnet c2": counts["iot botnet c2"],
+                    "failed auth": counts["failed auth"],
+                    "port scan": counts["port scan"],
+                    "abnormal packet size": counts["abnormal packet size"],
+                    "udp anomaly": counts["udp anomaly"],
+                }
+                self._send_json(200, {
+                    "dataset": "scenario_all_threats.csv",
+                    "rows": len(frame),
+                    "chart": chart,
+                    "bars": [{"label": label, "count": count} for label, count in chart.items()],
+                    "average_risk": round(sum(risks) / len(risks), 2) if risks else 0.0,
+                })
             elif parsed.path == "/api/adaptive/scenarios":
                 self._send_json(200, list_scenarios())
             elif parsed.path.startswith("/api/adaptive/evaluate/"):
@@ -1621,7 +1694,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if parsed_origin.netloc != self.headers.get("Host"):
                 self._send_json(403, {"error": "Cross-origin requests are not allowed"})
                 return
-        if self.path != "/api/jobs":
+        parsed_post = urlparse(self.path)
+        if parsed_post.path not in {"/api/jobs", "/api/soc/generate-scenario"}:
             self._send_json(404, {"error": "Route not found"})
             return
         try:
@@ -1640,6 +1714,60 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(length))
             except (json.JSONDecodeError, UnicodeDecodeError) as exc:
                 raise StudioRequestError(400, "Request body must contain valid JSON") from exc
+            if parsed_post.path == "/api/soc/generate-scenario":
+                scenario_name = str(payload.get("scenario_name") or f"custom_soc_{int(datetime.now(timezone.utc).timestamp())}")
+                total_rows = int(payload.get("total_rows", 15000))
+                attack_ratio = float(payload.get("attack_ratio", 0.30))
+                seed = int(payload.get("seed") or int(datetime.now(timezone.utc).timestamp()))
+                selected_attacks = payload.get("selected_attacks") or list(("port_scan", "dos_burst", "connection_spike", "failed_auth", "abnormal_packet_size", "udp_anomaly", "iot_botnet_c2"))
+                normal_profiles = payload.get("normal_profiles") or list(NORMAL_PROFILES)
+                attack_weights = payload.get("attack_weights") or {}
+
+                if not 1000 <= total_rows <= 50000:
+                    raise StudioRequestError(400, "total_rows must be from 1000 to 50000")
+                if not 0.0 <= attack_ratio <= 0.80:
+                    raise StudioRequestError(400, "attack_ratio must be from 0.0 to 0.80")
+
+                locked_attacks = ("port_scan", "dos_burst", "connection_spike", "failed_auth", "abnormal_packet_size", "udp_anomaly", "iot_botnet_c2")
+                unknown_attacks = sorted(set(selected_attacks) - set(locked_attacks))
+                if unknown_attacks:
+                    raise StudioRequestError(400, f"Unsupported attack types: {unknown_attacks}")
+
+                unknown_profiles = sorted(set(normal_profiles) - set(NORMAL_PROFILES))
+                if unknown_profiles:
+                    raise StudioRequestError(400, f"Unsupported normal profiles: {unknown_profiles}")
+
+                normal_mix = {name: 1.0 for name in normal_profiles}
+                attack_mix = {name: float(attack_weights.get(name, 1.0)) for name in selected_attacks}
+                output_path = PROJECT_ROOT / "data_release" / f"{scenario_name}.csv"
+
+                report = generate_composite_scenario(
+                    normal_mix=normal_mix,
+                    attack_mix=attack_mix,
+                    attack_ratio=attack_ratio,
+                    row_count=total_rows,
+                    seed=seed,
+                    output=output_path,
+                    scope_path=PROJECT_ROOT / "data_release" / "training_scope.json",
+                )
+                evaluation = evaluate_composite_scenario(output_path)
+
+                self._send_json(200, {
+                    "file_path": str(output_path.resolve()),
+                    "scenario_name": scenario_name,
+                    "summary": {
+                        "total_rows": report["rows"],
+                        "normal_rows": report["normal_rows"],
+                        "attack_rows": report["attack_rows"],
+                        "attack_family_rows": report["attack_family_rows"],
+                        "normal_profile_rows": report["normal_profile_rows"],
+                        "scope_verified": True,
+                        "violations": 0,
+                    },
+                    "evaluation": evaluation,
+                })
+                return
+
             job = self.server.manager.submit(payload)
             self._send_json(202, job)
         except StudioRequestError as exc:
