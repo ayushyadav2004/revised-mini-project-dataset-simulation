@@ -1,4 +1,4 @@
-# Intelligent Network Anomaly Detection and Automated Security Monitoring System Using Machine Learning
+# Intelligent Network Anomaly Detection and Automated Security Monitoring System Using Machine Learning.
 
 This project provides a reproducible, portable synthetic network-traffic digital twin
 and NIDS research pipeline. It generates bounded benign sessions and synthetic
